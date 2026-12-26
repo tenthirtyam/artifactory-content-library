@@ -13,7 +13,7 @@ brew install tenthirtyam/tap/artifactory-content-library
 ## Install from Source
 
 ```bash
-go install github.com/tenthirtyam/artifactory-content-library@v0.1.0
+go install github.com/tenthirtyam/artifactory-content-library@v0.1.1
 ```
 
 ## Verify
