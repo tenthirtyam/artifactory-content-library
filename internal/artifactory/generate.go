@@ -322,6 +322,25 @@ type GenerateResult struct {
 	Changes []ItemChange
 }
 
+// readMetadata decodes a JSON metadata file into v and reports whether the file exists.
+func readMetadata(ctx context.Context, client StorageClient, relPath string, v any) (bool, error) {
+	ok, err := client.FileExists(ctx, relPath)
+	if err != nil {
+		return false, fmt.Errorf("check metadata %q: %w", relPath, err)
+	}
+	if !ok {
+		return false, nil
+	}
+	content, err := client.Download(ctx, relPath)
+	if err != nil {
+		return false, fmt.Errorf("download metadata %q: %w", relPath, err)
+	}
+	if err := json.Unmarshal(content, v); err != nil {
+		return false, fmt.Errorf("parse metadata %q: %w", relPath, err)
+	}
+	return true, nil
+}
+
 // Generate creates or updates Artifactory content library metadata.
 func Generate(ctx context.Context, client StorageClient, libName, basePath string, skipCert bool) error {
 	_, err := GenerateWithOptions(ctx, client, libName, basePath, GenerateOptions{SkipCert: skipCert})
@@ -363,34 +382,32 @@ func GenerateWithOptions(ctx context.Context, client StorageClient, libName, bas
 	libVersion := 1
 	updating := false
 
-	if ok, _ := client.FileExists(ctx, libJSONPath); ok {
-		if content, err := client.Download(ctx, libJSONPath); err == nil {
-			var oldLib vcsp.Library
-			if json.Unmarshal(content, &oldLib) == nil {
-				if oldLib.ID != "" {
-					libID = vcsp.StripURN(oldLib.ID)
-				}
-				if t, err := vcsp.ParseCreated(oldLib.Created); err == nil {
-					libCreate = t
-				}
-				if oldLib.Version != "" {
-					_, _ = fmt.Sscanf(oldLib.Version, "%d", &libVersion)
-					updating = true
-				}
-			}
+	// Stop if existing metadata cannot be read; otherwise the library would be recreated with new IDs.
+	var oldLib vcsp.Library
+	exists, err := readMetadata(ctx, client, libJSONPath, &oldLib)
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		if oldLib.ID != "" {
+			libID = vcsp.StripURN(oldLib.ID)
+		}
+		if t, err := vcsp.ParseCreated(oldLib.Created); err == nil {
+			libCreate = t
+		}
+		if oldLib.Version != "" {
+			_, _ = fmt.Sscanf(oldLib.Version, "%d", &libVersion)
+			updating = true
 		}
 	}
 
 	oldItems := map[string]vcsp.Item{}
-	if ok, _ := client.FileExists(ctx, itemsJSONPath); ok {
-		if content, err := client.Download(ctx, itemsJSONPath); err == nil {
-			var coll vcsp.ItemsCollection
-			if json.Unmarshal(content, &coll) == nil {
-				for _, it := range coll.Items {
-					oldItems[itemStoragePath(it)] = it
-				}
-			}
-		}
+	var coll vcsp.ItemsCollection
+	if _, err := readMetadata(ctx, client, itemsJSONPath, &coll); err != nil {
+		return nil, err
+	}
+	for _, it := range coll.Items {
+		oldItems[itemStoragePath(it)] = it
 	}
 
 	result := &GenerateResult{Updating: updating}

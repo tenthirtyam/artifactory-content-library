@@ -77,6 +77,8 @@ On re-run, `generate`:
 - Reports the content library as up to date when nothing changed.
 - Restores `item.json` files that are missing, and refreshes item metadata without a version
   bump when only the path, name, or file details changed.
+- Stops with an error when an existing `lib.json` or `items.json` cannot be read, so the
+  library and item IDs are preserved.
 - Stops with an error when an `item.json` upload fails, so a re-run can complete the update.
 - Does **not** rewrite `item.json`, `lib.json`, or `items.json` when nothing changed.
 
