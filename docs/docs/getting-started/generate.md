@@ -75,3 +75,62 @@ On re-run, `generate`:
   MD5) change.
 - Removes orphaned `item.json` entries for folders that disappeared.
 - Reports the content library as up to date when nothing changed.
+- Restores `item.json` files that are missing, and refreshes item metadata without a version
+  bump when only the path, name, or file details changed.
+- Stops with an error when an `item.json` upload fails, so a re-run can complete the update.
+- Does **not** rewrite `item.json`, `lib.json`, or `items.json` when nothing changed.
+
+## Dry Run
+
+`--dry-run` performs the same scan and comparison, then prints whether metadata would
+change **without** uploading or deleting any JSON files. Use it to preview adds, checksum
+or file-name changes, and orphan removals.
+
+```bash
+artifactory-content-library generate \
+  --name "artifactory-library" \
+  --repo "example-repository" \
+  --path "example-path" \
+  --dry-run
+```
+
+Example when content would change:
+
+```text
+Would update content library "artifactory-library" (lib.json 2 -> 3)
+  add     rhel-iso
+  change  ubuntu-26.04-amd64 (checksum)
+  remove  old-debian
+  write   lib.json, items.json
+```
+
+Example when nothing would change:
+
+```text
+No JSON metadata would change. Content library is already up to date.
+```
+
+Example when only item metadata would change, such as restoring a missing `item.json`:
+
+```text
+Would update item metadata in content library "artifactory-library" (lib.json unchanged)
+  change  debian-iso (missing)
+  write   item.json
+```
+
+The report is written to standard output regardless of the configured log level.
+
+A successful dry run exits `0` whether or not changes exist.
+
+## Change Report
+
+`--show-changes` prints the same item-level summary on a live generate (initial create or
+update). `--dry-run` implies `--show-changes`.
+
+```bash
+artifactory-content-library generate \
+  --name "artifactory-library" \
+  --repo "example-repository" \
+  --path "example-path" \
+  --show-changes
+```
