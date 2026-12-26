@@ -17,7 +17,7 @@ content library.
 
 ## Requirements
 
-- Go 1.26.5 (to build from source)
+- Go 1.26.12 (to build from source)
 - VMware vSphere 8.0.3 or higher (for subscribed libraries)
 
 ## Next Steps
