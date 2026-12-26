@@ -1057,7 +1057,7 @@ func TestGenerateLivePartialItemChange(t *testing.T) {
 	}
 }
 
-func TestGenerateShowChangesLogs(t *testing.T) {
+func TestGenerateShowChangesReport(t *testing.T) {
 	m := newMock()
 	seedISOItem(m, "item1", "disk.iso", "sha1")
 	ctx := context.Background()
@@ -1066,18 +1066,223 @@ func TestGenerateShowChangesLogs(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	handler := slog.NewTextHandler(&buf, nil)
-	slog.SetDefault(slog.New(handler))
-
 	_, err := artifactory.GenerateWithOptions(ctx, m, "ArtLib", "", artifactory.GenerateOptions{
 		SkipCert:    true,
 		ShowChanges: true,
+		Output:      &buf,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := buf.String()
-	if !strings.Contains(out, "already up to date") {
-		t.Fatalf("expected up-to-date summary: %q", out)
+	if got, want := buf.String(), "Content library is already up to date.\n"; got != want {
+		t.Fatalf("report = %q; want %q", got, want)
+	}
+}
+
+var errUpload = errors.New("503 service unavailable")
+
+// failingUploads rejects uploads to a single path.
+type failingUploads struct {
+	*mockStorage
+	path string
+}
+
+func (f *failingUploads) Upload(ctx context.Context, p string, content []byte, contentType string) error {
+	if p == f.path {
+		return errUpload
+	}
+	return f.mockStorage.Upload(ctx, p, content, contentType)
+}
+
+func TestGenerateItemUploadFailure(t *testing.T) {
+	m := newMock()
+	seedISOItem(m, "item1", "disk.iso", "sha1")
+	ctx := context.Background()
+
+	storage := &failingUploads{mockStorage: m, path: "item1/item.json"}
+	if err := artifactory.Generate(ctx, storage, "ArtLib", "", true); !errors.Is(err, errUpload) {
+		t.Fatalf("expected upload error; got %v", err)
+	}
+	if _, ok := m.files[vcsp.ItemsFile]; ok {
+		t.Fatal("items.json must not be written when an item upload fails")
+	}
+
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.files["item1/item.json"]; !ok {
+		t.Fatal("expected item.json after a successful re-run")
+	}
+}
+
+func TestGenerateRestoresMissingItemJSON(t *testing.T) {
+	m := newMock()
+	seedISOItem(m, "item1", "disk.iso", "sha1")
+	ctx := context.Background()
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	version := libVersion(t, m)
+	delete(m.files, "item1/item.json")
+	m.resetWrites()
+
+	var buf bytes.Buffer
+	opts := artifactory.GenerateOptions{SkipCert: true, DryRun: true, Output: &buf}
+	result, err := artifactory.GenerateWithOptions(ctx, m, "ArtLib", "", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := findChange(result.Changes, artifactory.ChangeUpdate, "item1"); !ok || c.Reason != artifactory.ReasonMissing {
+		t.Fatalf("expected missing item.json change; got %+v", result.Changes)
+	}
+	if !strings.Contains(buf.String(), "write   item.json\n") {
+		t.Fatalf("unexpected report: %q", buf.String())
+	}
+	if uploads := m.snapshotUploads(); len(uploads) != 0 {
+		t.Fatalf("expected no uploads; got %v", uploads)
+	}
+
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if uploads := m.snapshotUploads(); !slices.Equal(uploads, []string{"item1/item.json"}) {
+		t.Fatalf("expected only item1/item.json; got %v", uploads)
+	}
+	if got := libVersion(t, m); got != version {
+		t.Fatalf("lib.json version changed from %s to %s", version, got)
+	}
+}
+
+func TestGenerateLegacyEncodedSelfHref(t *testing.T) {
+	m := newMock()
+	seedISOFolder(m, "item1", []string{"a.iso"}, nil)
+	ctx := context.Background()
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	coll := itemsCollection(t, m)
+	coll.Items[0].SelfHref = "%69tem1/item.json"
+	data, err := json.Marshal(coll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.files[vcsp.ItemsFile] = data
+	m.files["%69tem1/item.json"] = m.files["item1/item.json"]
+	delete(m.files, "item1/item.json")
+
+	seedISOFolder(m, "item2", []string{"b.iso"}, nil)
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range itemsCollection(t, m).Items {
+		if _, ok := m.files[it.SelfHref]; !ok {
+			t.Errorf("items.json references missing %s", it.SelfHref)
+		}
+	}
+}
+
+func TestGenerateFileMetadataChangeKeepsVersion(t *testing.T) {
+	m := newMock()
+	seedISOItem(m, "item1", "disk.iso", "sha1")
+	ctx := context.Background()
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	version := libVersion(t, m)
+	m.meta["item1/disk.iso"].LastModified = "2026-01-02T03:04:05.000-0000"
+
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	var item vcsp.Item
+	if err := json.Unmarshal(m.files["item1/item.json"], &item); err != nil {
+		t.Fatal(err)
+	}
+	listed := itemsCollection(t, m).Items[0]
+	if item.Files[0].GenerationNum == 0 || item.Files[0].GenerationNum != listed.Files[0].GenerationNum {
+		t.Fatalf("generationNum: item.json=%d items.json=%d", item.Files[0].GenerationNum, listed.Files[0].GenerationNum)
+	}
+	if got := libVersion(t, m); got != version {
+		t.Fatalf("lib.json version changed from %s to %s", version, got)
+	}
+
+	m.resetWrites()
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if uploads := m.snapshotUploads(); len(uploads) != 0 {
+		t.Fatalf("expected no uploads once current; got %v", uploads)
+	}
+}
+
+func TestGenerateDryRunTypeMetadata(t *testing.T) {
+	m := newMock()
+	m.dirs[""] = []artifactory.ChildItem{{URI: "/ovf", Folder: true}}
+	m.dirs["ovf"] = []artifactory.ChildItem{{URI: "/a.ovf"}}
+	m.meta["ovf/a.ovf"] = &artifactory.FileMeta{Size: 1, SHA1: "sha1"}
+	m.files["ovf/a.ovf"] = []byte("<Envelope></Envelope>")
+	ctx := context.Background()
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	coll := itemsCollection(t, m)
+	coll.Items[0].Metadata = nil
+	data, err := json.Marshal(coll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.files[vcsp.ItemsFile] = data
+	m.resetWrites()
+
+	var buf bytes.Buffer
+	opts := artifactory.GenerateOptions{SkipCert: true, DryRun: true, Output: &buf}
+	if _, err := artifactory.GenerateWithOptions(ctx, m, "ArtLib", "", opts); err != nil {
+		t.Fatal(err)
+	}
+	want := `Would update item metadata in content library "ArtLib" (lib.json unchanged)
+  change  ovf (type-metadata)
+  write   item.json, items.json
+`
+	if got := buf.String(); got != want {
+		t.Fatalf("report:\n%s\nwant:\n%s", got, want)
+	}
+
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if uploads := m.snapshotUploads(); !slices.Equal(uploads, []string{"ovf/item.json", vcsp.ItemsFile}) {
+		t.Fatalf("unexpected uploads: %v", uploads)
+	}
+}
+
+func TestGenerateReportIgnoresLogLevel(t *testing.T) {
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	slog.SetDefault(slog.New(slog.DiscardHandler))
+
+	m := newMock()
+	seedISOItem(m, "item1", "disk.iso", "sha1")
+	var buf bytes.Buffer
+	opts := artifactory.GenerateOptions{SkipCert: true, DryRun: true, Output: &buf}
+	if _, err := artifactory.GenerateWithOptions(context.Background(), m, "ArtLib", "", opts); err != nil {
+		t.Fatal(err)
+	}
+	want := `Would create content library "ArtLib"
+  add     item1
+  write   lib.json, items.json
+`
+	if got := buf.String(); got != want {
+		t.Fatalf("report:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestGenerateDryRunNoContentFolders(t *testing.T) {
+	var buf bytes.Buffer
+	opts := artifactory.GenerateOptions{SkipCert: true, DryRun: true, Output: &buf}
+	if _, err := artifactory.GenerateWithOptions(context.Background(), newMock(), "ArtLib", "", opts); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := buf.String(), "No content folders found. No JSON metadata to update.\n"; got != want {
+		t.Fatalf("report = %q; want %q", got, want)
 	}
 }

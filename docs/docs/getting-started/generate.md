@@ -75,6 +75,9 @@ On re-run, `generate`:
   MD5) change.
 - Removes orphaned `item.json` entries for folders that disappeared.
 - Reports the content library as up to date when nothing changed.
+- Restores `item.json` files that are missing, and refreshes item metadata without a version
+  bump when only the path, name, or file details changed.
+- Stops with an error when an `item.json` upload fails, so a re-run can complete the update.
 - Does **not** rewrite `item.json`, `lib.json`, or `items.json` when nothing changed.
 
 ## Dry Run
@@ -106,6 +109,16 @@ Example when nothing would change:
 ```text
 No JSON metadata would change. Content library is already up to date.
 ```
+
+Example when only item metadata would change, such as restoring a missing `item.json`:
+
+```text
+Would update item metadata in content library "artifactory-library" (lib.json unchanged)
+  change  debian-iso (missing)
+  write   item.json
+```
+
+The report is written to standard output regardless of the configured log level.
 
 A successful dry run exits `0` whether or not changes exist.
 

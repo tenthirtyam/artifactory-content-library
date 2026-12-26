@@ -7,8 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
+	"os"
 	"path"
+	"reflect"
 	"strings"
 	"time"
 
@@ -283,6 +286,10 @@ const (
 	ReasonContentVer = "content-version"
 	// ReasonTypeMetadata is an OVF item gaining type-metadata.
 	ReasonTypeMetadata = "type-metadata"
+	// ReasonMetadata is a path, name, or file detail change that does not alter the content.
+	ReasonMetadata = "metadata"
+	// ReasonMissing is an item.json that is not present in storage.
+	ReasonMissing = "missing"
 )
 
 // GenerateOptions controls metadata generation.
@@ -291,8 +298,10 @@ type GenerateOptions struct {
 	SkipCert bool
 	// DryRun compares and reports without uploading or deleting metadata.
 	DryRun bool
-	// ShowChanges logs added, removed, and changed items.
+	// ShowChanges reports added, removed, and changed items.
 	ShowChanges bool
+	// Output receives the change report. Defaults to standard output.
+	Output io.Writer
 }
 
 // ItemChange is one add, update, or remove relative to existing library metadata.
@@ -334,6 +343,9 @@ func GenerateWithOptions(ctx context.Context, client StorageClient, libName, bas
 
 	if opts.DryRun {
 		opts.ShowChanges = true
+	}
+	if opts.Output == nil {
+		opts.Output = os.Stdout
 	}
 
 	logging.Audit("Starting content library generation...",
@@ -390,6 +402,9 @@ func GenerateWithOptions(ctx context.Context, client StorageClient, libName, bas
 	}
 	if len(folders) == 0 {
 		logging.Info("No content folders found in the specified path", "path", basePath)
+		if opts.ShowChanges {
+			_, _ = fmt.Fprintln(opts.Output, "No content folders found. No JSON metadata to update.")
+		}
 		return result, nil
 	}
 
@@ -410,6 +425,7 @@ func GenerateWithOptions(ctx context.Context, client StorageClient, libName, bas
 			return nil, fmt.Errorf("process directory %q: %w", folder.relPath, err)
 		}
 		for itemRelPath, itemJSON := range generated {
+			itemJSONPath := joinArtifactoryPath(basePath, unquotePath(itemJSON.SelfHref))
 			itemJSON.ContentVersion = "2"
 			writeItem := false
 			if _, exists := oldItems[itemRelPath]; !exists {
@@ -473,6 +489,23 @@ func GenerateWithOptions(ctx context.Context, client StorageClient, libName, bas
 					itemJSON.ContentVersion = fmt.Sprintf("%d", cv+1)
 					writeItem = true
 				}
+				if itemDetailsChanged(itemJSON, old) {
+					updateItemsJSON = true
+					writeItem = true
+					if changeReason == "" {
+						changeReason = ReasonMetadata
+					}
+				}
+				if !writeItem {
+					ok, err := client.FileExists(ctx, itemJSONPath)
+					if err != nil {
+						return nil, fmt.Errorf("check item metadata %q: %w", itemJSONPath, err)
+					}
+					if !ok {
+						writeItem = true
+						changeReason = ReasonMissing
+					}
+				}
 				if writeItem {
 					result.Changes = append(result.Changes, ItemChange{
 						Action: ChangeUpdate,
@@ -484,17 +517,14 @@ func GenerateWithOptions(ctx context.Context, client StorageClient, libName, bas
 				delete(oldItems, itemRelPath)
 			}
 
-			itemJSONPath := unquotePath(itemJSON.SelfHref)
-			if basePath != "" {
-				itemJSONPath = basePath + "/" + itemJSONPath
-			}
 			if writeItem && !opts.DryRun {
 				data, err := MarshalIndent(itemJSON)
 				if err != nil {
 					return nil, err
 				}
 				if err := client.Upload(ctx, itemJSONPath, data, "application/json; charset=utf-8"); err != nil {
-					logging.Error("Failed to upload item metadata", "path", itemJSONPath)
+					// items.json must not reference metadata that was not written.
+					return nil, fmt.Errorf("upload item metadata %q: %w", itemJSONPath, err)
 				}
 			}
 			items = append(items, itemJSON)
@@ -546,20 +576,28 @@ func GenerateWithOptions(ctx context.Context, client StorageClient, libName, bas
 	summaryVersion := libVersion
 
 	if updating && !changed {
-		if opts.ShowChanges {
-			logChangeSummary(libName, updating, changed, opts.DryRun, summaryVersion, result.Changes)
-		} else {
-			logging.Info("Content library is already up to date.", "status", "up_to_date")
-		}
 		if updateItemsJSON && !opts.DryRun {
-			data, _ := MarshalIndent(vcsp.MakeItems(items))
-			_ = client.Upload(ctx, itemsJSONPath, data, "application/json; charset=utf-8")
+			data, err := MarshalIndent(vcsp.MakeItems(items))
+			if err != nil {
+				return nil, err
+			}
+			if err := client.Upload(ctx, itemsJSONPath, data, "application/json; charset=utf-8"); err != nil {
+				return nil, fmt.Errorf("upload items metadata %q: %w", itemsJSONPath, err)
+			}
+		}
+		switch {
+		case opts.ShowChanges:
+			reportChanges(libName, updating, changed, updateItemsJSON, opts, summaryVersion, result.Changes)
+		case len(result.Changes) > 0:
+			logging.Info("Successfully updated item metadata.", "library_name", libName, "status", "success")
+		default:
+			logging.Info("Content library is already up to date.", "status", "up_to_date")
 		}
 		return result, nil
 	}
 
 	if opts.DryRun {
-		logChangeSummary(libName, updating, changed, true, summaryVersion, result.Changes)
+		reportChanges(libName, updating, changed, updateItemsJSON, opts, summaryVersion, result.Changes)
 		return result, nil
 	}
 
@@ -581,16 +619,17 @@ func GenerateWithOptions(ctx context.Context, client StorageClient, libName, bas
 	if libOK && itemsOK {
 		logging.Info("Successfully created/updated content library.", "library_name", libName, "status", "success")
 		if opts.ShowChanges {
-			logChangeSummary(libName, updating, changed, false, summaryVersion, result.Changes)
+			reportChanges(libName, updating, changed, updateItemsJSON, opts, summaryVersion, result.Changes)
 		}
 		return result, nil
 	}
 	return result, fmt.Errorf("failed to upload some content library metadata files")
 }
 
-func logChangeSummary(libName string, updating, changed, dryRun bool, libVersion int, changes []ItemChange) {
-	for _, line := range formatChangeSummary(libName, updating, changed, dryRun, libVersion, changes) {
-		logging.Info(line)
+// reportChanges prints the change report regardless of the log level and logs each change.
+func reportChanges(libName string, updating, changed, updateItemsJSON bool, opts GenerateOptions, libVersion int, changes []ItemChange) {
+	for _, line := range formatChangeSummary(libName, updating, changed, updateItemsJSON, opts.DryRun, libVersion, changes) {
+		_, _ = fmt.Fprintln(opts.Output, line)
 	}
 	for _, c := range changes {
 		logging.Info("metadata change",
@@ -598,8 +637,9 @@ func logChangeSummary(libName string, updating, changed, dryRun bool, libVersion
 	}
 }
 
-func formatChangeSummary(libName string, updating, changed, dryRun bool, libVersion int, changes []ItemChange) []string {
-	if updating && !changed {
+func formatChangeSummary(libName string, updating, changed, updateItemsJSON, dryRun bool, libVersion int, changes []ItemChange) []string {
+	metadataOnly := updating && !changed
+	if metadataOnly && len(changes) == 0 {
 		if dryRun {
 			return []string{"No JSON metadata would change. Content library is already up to date."}
 		}
@@ -612,7 +652,18 @@ func formatChangeSummary(libName string, updating, changed, dryRun bool, libVers
 	}
 
 	var lines []string
+	writes := "lib.json, items.json"
 	switch {
+	case metadataOnly:
+		verb := "Updated"
+		if dryRun {
+			verb = "Would update"
+		}
+		lines = append(lines, fmt.Sprintf("%s item metadata in content library %q (lib.json unchanged)", verb, libName))
+		writes = "item.json"
+		if updateItemsJSON {
+			writes = "item.json, items.json"
+		}
 	case dryRun && updating:
 		lines = append(lines, fmt.Sprintf("Would update content library %q (lib.json %d -> %d)", libName, libVersion, nextVer))
 	case dryRun:
@@ -634,8 +685,26 @@ func formatChangeSummary(libName string, updating, changed, dryRun bool, libVers
 		}
 		lines = append(lines, line)
 	}
-	lines = append(lines, "  write   lib.json, items.json")
+	lines = append(lines, "  write   "+writes)
 	return lines
+}
+
+// itemDetailsChanged reports whether an item's path, name, or file details differ from its
+// existing metadata. Files are matched by name because listing order is not significant.
+func itemDetailsChanged(item, old vcsp.Item) bool {
+	if item.SelfHref != old.SelfHref || item.Name != old.Name {
+		return true
+	}
+	oldFiles := make(map[string]vcsp.FileInfo, len(old.Files))
+	for _, f := range old.Files {
+		oldFiles[f.Name] = f
+	}
+	for _, f := range item.Files {
+		if !reflect.DeepEqual(f, oldFiles[f.Name]) {
+			return true
+		}
+	}
+	return false
 }
 
 func fileNamesEqual(a, b []vcsp.FileInfo) bool {

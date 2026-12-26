@@ -35,7 +35,7 @@ func TestMarshalIndent(t *testing.T) {
 }
 
 func TestFormatChangeSummaryDryRunCreate(t *testing.T) {
-	lines := formatChangeSummary("ArtLib", false, false, true, 1, []ItemChange{
+	lines := formatChangeSummary("ArtLib", false, false, false, true, 1, []ItemChange{
 		{Action: ChangeAdd, Path: "debian-iso", Name: "debian-iso", Reason: ReasonNew},
 	})
 	got := strings.Join(lines, "\n")
@@ -51,7 +51,7 @@ func TestFormatChangeSummaryDryRunCreate(t *testing.T) {
 }
 
 func TestFormatChangeSummaryDryRunUpdate(t *testing.T) {
-	lines := formatChangeSummary("ArtLib", true, true, true, 2, []ItemChange{
+	lines := formatChangeSummary("ArtLib", true, true, false, true, 2, []ItemChange{
 		{Action: ChangeAdd, Path: "rhel-iso", Name: "rhel-iso", Reason: ReasonNew},
 		{Action: ChangeUpdate, Path: "ubuntu", Name: "ubuntu-26.04-amd64", Reason: ReasonChecksum},
 		{Action: ChangeRemove, Path: "old-debian", Name: "old-debian", Reason: ReasonOrphan},
@@ -69,18 +69,18 @@ func TestFormatChangeSummaryDryRunUpdate(t *testing.T) {
 }
 
 func TestFormatChangeSummaryNoChange(t *testing.T) {
-	dry := formatChangeSummary("ArtLib", true, false, true, 2, nil)
+	dry := formatChangeSummary("ArtLib", true, false, false, true, 2, nil)
 	if len(dry) != 1 || dry[0] != "No JSON metadata would change. Content library is already up to date." {
 		t.Fatalf("dry-run no-op: %v", dry)
 	}
-	live := formatChangeSummary("ArtLib", true, false, false, 2, nil)
+	live := formatChangeSummary("ArtLib", true, false, false, false, 2, nil)
 	if len(live) != 1 || live[0] != "Content library is already up to date." {
 		t.Fatalf("live no-op: %v", live)
 	}
 }
 
 func TestFormatChangeSummaryLiveCreate(t *testing.T) {
-	lines := formatChangeSummary("ArtLib", false, false, false, 1, []ItemChange{
+	lines := formatChangeSummary("ArtLib", false, false, false, false, 1, []ItemChange{
 		{Action: ChangeAdd, Path: "iso/ubuntu/ubuntu-26.04/amd64", Name: "ubuntu-26.04-amd64", Reason: ReasonNew},
 	})
 	got := strings.Join(lines, "\n")
