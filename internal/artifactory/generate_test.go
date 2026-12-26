@@ -248,6 +248,49 @@ func TestGenerateOrphanISODelete(t *testing.T) {
 	}
 }
 
+func TestGenerateOrphanEncodedFolderDelete(t *testing.T) {
+	for _, folder := range []string{"vm one", "vm#1", "vm%1", "vm%20one"} {
+		t.Run(folder, func(t *testing.T) {
+			m := newMock()
+			seedISOFolder(m, "keep", []string{"a.iso"}, nil)
+			root := slices.Clone(m.dirs[""])
+			seedISOFolder(m, folder, []string{"b.iso"}, nil)
+			ctx := context.Background()
+			if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+				t.Fatal(err)
+			}
+
+			m.dirs[""] = root
+			if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{folder + "/item.json"}; !slices.Equal(m.deleted, want) {
+				t.Fatalf("deleted = %v, want %v", m.deleted, want)
+			}
+		})
+	}
+}
+
+func TestGenerateOrphanKeepsCurrentItem(t *testing.T) {
+	m := newMock()
+	// The encoded path of the removed folder is the literal path of the remaining folder.
+	seedISOFolder(m, "vm%20one", []string{"a.iso"}, nil)
+	root := slices.Clone(m.dirs[""])
+	seedISOFolder(m, "vm one", []string{"b.iso"}, nil)
+	ctx := context.Background()
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+
+	m.dirs[""] = root
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"vm one/item.json"}; !slices.Equal(m.deleted, want) {
+		t.Fatalf("deleted = %v, want %v", m.deleted, want)
+	}
+}
+
 func TestGenerateISOItemJSONAlongsideFiles(t *testing.T) {
 	m := newMock()
 	seedISOItem(m, "debian-iso", "debian.iso", "sha1")
