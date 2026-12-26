@@ -42,7 +42,10 @@ func DirToItem(ctx context.Context, client StorageClient, dirPath, itemRelPath s
 	isVApp := "false"
 
 	items, err := client.ListItems(ctx, dirPath)
-	if err != nil || len(items) == 0 {
+	if err != nil {
+		return nil, fmt.Errorf("list %q: %w", dirPath, err)
+	}
+	if len(items) == 0 {
 		logging.Warn("No items found in Artifactory path", "path", dirPath)
 		return itemsJSON, nil
 	}
@@ -99,7 +102,10 @@ func DirToItem(ctx context.Context, client StorageClient, dirPath, itemRelPath s
 			continue
 		}
 		meta, err := client.GetFileInfo(ctx, fe.itemPath)
-		if err != nil || meta == nil {
+		if err != nil {
+			return nil, fmt.Errorf("get file info for %q: %w", fe.itemPath, err)
+		}
+		if meta == nil {
 			logging.Warn("Could not get file info", "item_path", fe.itemPath)
 			continue
 		}
@@ -337,8 +343,8 @@ func Generate(ctx context.Context, client StorageClient, libName, basePath strin
 		}
 		generated, err := DirToItem(ctx, client, folder.absPath, folder.relPath, skipCert, vcsp.NormalizeItemID(libID), oldPtr)
 		if err != nil {
-			logging.Error("Error processing directory", "directory", folder.relPath, "error", err)
-			continue
+			// Stop here; skipping the folder would remove its item from the library as an orphan.
+			return fmt.Errorf("process directory %q: %w", folder.relPath, err)
 		}
 		for itemRelPath, itemJSON := range generated {
 			itemJSON.ContentVersion = "2"

@@ -6,6 +6,7 @@ package artifactory_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -771,5 +772,70 @@ func TestDirToItemLastModified(t *testing.T) {
 	}
 	if items["ovf"].Files[0].GenerationNum == 0 {
 		t.Fatal("expected generation from LastModified")
+	}
+}
+
+var errStorage = errors.New("503 service unavailable")
+
+// flakyStorage fails selected reads after the content folders have been discovered.
+type flakyStorage struct {
+	*mockStorage
+	failList string
+	failInfo string
+	listed   int
+}
+
+func (f *flakyStorage) ListItems(ctx context.Context, p string) ([]artifactory.ChildItem, error) {
+	if f.failList != "" && p == f.failList {
+		f.listed++
+		if f.listed > 1 {
+			return nil, errStorage
+		}
+	}
+	return f.mockStorage.ListItems(ctx, p)
+}
+
+func (f *flakyStorage) GetFileInfo(ctx context.Context, p string) (*artifactory.FileMeta, error) {
+	if f.failInfo != "" && p == f.failInfo {
+		return nil, errStorage
+	}
+	return f.mockStorage.GetFileInfo(ctx, p)
+}
+
+func TestGenerateStorageErrorPreservesItems(t *testing.T) {
+	tests := []struct {
+		name  string
+		flaky flakyStorage
+	}{
+		{name: "list items", flaky: flakyStorage{failList: "item2"}},
+		{name: "get file info", flaky: flakyStorage{failInfo: "item2/b.iso"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newMock()
+			seedISOFolder(m, "item1", []string{"a.iso"}, nil)
+			seedISOFolder(m, "item2", []string{"b.iso"}, nil)
+			ctx := context.Background()
+			if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+				t.Fatal(err)
+			}
+			version := libVersion(t, m)
+
+			storage := tt.flaky
+			storage.mockStorage = m
+			err := artifactory.Generate(ctx, &storage, "ArtLib", "", true)
+			if !errors.Is(err, errStorage) {
+				t.Errorf("expected storage error; got %v", err)
+			}
+			if _, ok := m.files["item2/item.json"]; !ok {
+				t.Error("item2/item.json must not be deleted")
+			}
+			if got := len(itemsCollection(t, m).Items); got != 2 {
+				t.Errorf("expected 2 items in items.json; got %d", got)
+			}
+			if got := libVersion(t, m); got != version {
+				t.Errorf("lib.json version changed from %s to %s", version, got)
+			}
+		})
 	}
 }
