@@ -812,7 +812,24 @@ type flakyStorage struct {
 	*mockStorage
 	failList string
 	failInfo string
-	listed   int
+	// failExists and failDownload fail reads of the library metadata.
+	failExists   string
+	failDownload string
+	listed       int
+}
+
+func (f *flakyStorage) FileExists(ctx context.Context, p string) (bool, error) {
+	if f.failExists != "" && p == f.failExists {
+		return false, errStorage
+	}
+	return f.mockStorage.FileExists(ctx, p)
+}
+
+func (f *flakyStorage) Download(ctx context.Context, p string) ([]byte, error) {
+	if f.failDownload != "" && p == f.failDownload {
+		return nil, errStorage
+	}
+	return f.mockStorage.Download(ctx, p)
 }
 
 func (f *flakyStorage) ListItems(ctx context.Context, p string) ([]artifactory.ChildItem, error) {
@@ -865,6 +882,51 @@ func TestGenerateStorageErrorPreservesItems(t *testing.T) {
 			}
 			if got := libVersion(t, m); got != version {
 				t.Errorf("lib.json version changed from %s to %s", version, got)
+			}
+		})
+	}
+}
+
+func TestGenerateMetadataErrorPreservesLibrary(t *testing.T) {
+	tests := []struct {
+		name    string
+		flaky   flakyStorage
+		corrupt string
+	}{
+		{name: "lib.json exists", flaky: flakyStorage{failExists: vcsp.LibFile}},
+		{name: "lib.json download", flaky: flakyStorage{failDownload: vcsp.LibFile}},
+		{name: "lib.json invalid", corrupt: vcsp.LibFile},
+		{name: "items.json exists", flaky: flakyStorage{failExists: vcsp.ItemsFile}},
+		{name: "items.json download", flaky: flakyStorage{failDownload: vcsp.ItemsFile}},
+		{name: "items.json invalid", corrupt: vcsp.ItemsFile},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newMock()
+			seedISOItem(m, "item1", "disk.iso", "sha1")
+			ctx := context.Background()
+			if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+				t.Fatal(err)
+			}
+			if tt.corrupt != "" {
+				m.files[tt.corrupt] = []byte("<html>unavailable</html>")
+			}
+			m.resetWrites()
+
+			storage := tt.flaky
+			storage.mockStorage = m
+			err := artifactory.Generate(ctx, &storage, "ArtLib", "", true)
+			if err == nil {
+				t.Error("expected error")
+			}
+			if tt.corrupt == "" && !errors.Is(err, errStorage) {
+				t.Errorf("expected storage error; got %v", err)
+			}
+			if uploads := m.snapshotUploads(); len(uploads) != 0 {
+				t.Errorf("metadata must not be overwritten; uploads=%v", uploads)
+			}
+			if deleted := m.snapshotDeleted(); len(deleted) != 0 {
+				t.Errorf("metadata must not be deleted; deleted=%v", deleted)
 			}
 		})
 	}

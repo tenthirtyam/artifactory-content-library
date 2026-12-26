@@ -91,6 +91,46 @@ func TestDownloadSuccessAndError(t *testing.T) {
 	}
 }
 
+func TestFileExists(t *testing.T) {
+	cases := []struct {
+		name    string
+		status  int
+		body    string
+		want    bool
+		wantErr bool
+	}{
+		{"found", http.StatusOK, `{"size":"10"}`, true, false},
+		{"missing", http.StatusNotFound, `{"errors":[{"status":404}]}`, false, false},
+		{"forbidden", http.StatusForbidden, "", false, true},
+		{"unavailable", http.StatusServiceUnavailable, "", false, true},
+		{"unavailable with not found body", http.StatusServiceUnavailable, "upstream not found (404)", false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(srv.Close)
+			c, err := NewClient(&auth.Credentials{
+				URL: srv.URL, Repo: "repo", Method: auth.MethodToken, Token: "tok", RateLimit: 100,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.retry = &retryLogic{timeoutSeconds: 5} // no retries for fast unit tests
+
+			got, err := c.FileExists(context.Background(), "lib.json")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("FileExists error = %v, wantErr %v", err, tc.wantErr)
+			}
+			if got != tc.want {
+				t.Fatalf("FileExists = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestDeleteSuccessAndError(t *testing.T) {
 	c, _ := testHTTPClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodDelete {

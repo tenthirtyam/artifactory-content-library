@@ -175,15 +175,16 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 	return c.httpClient.Do(req) //nolint:gosec // G704: intentional request to user-configured Artifactory URL
 }
 
-// FileExists uses the jfrog SDK FileInfo API.
+// FileExists uses the jfrog SDK FileInfo API. Only a 404 response means the file is missing;
+// any other failure is returned.
 func (c *Client) FileExists(ctx context.Context, relPath string) (bool, error) {
 	var exists bool
 	err := c.retry.executeWithRetry(ctx, func() error {
 		c.limiter.Acquire()
 		_, err := c.manager.FileInfo(c.repoPath(relPath))
 		if err != nil {
-			msg := strings.ToLower(err.Error())
-			if strings.Contains(msg, "404") || strings.Contains(msg, "not found") {
+			// Match the status only; URLs and response bodies can also contain "404" or "not found".
+			if strings.HasPrefix(err.Error(), "server response: 404") {
 				exists = false
 				return nil
 			}
@@ -193,8 +194,8 @@ func (c *Client) FileExists(ctx context.Context, relPath string) (bool, error) {
 		return nil
 	}, "FileExists")
 	if err != nil {
-		logging.Warn("Error checking file existence", "path", relPath, "error", err)
-		return false, nil
+		logging.Error("Error checking file existence", "path", relPath, "error", err)
+		return false, err
 	}
 	return exists, nil
 }
