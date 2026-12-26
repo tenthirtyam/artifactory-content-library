@@ -266,6 +266,23 @@ func itemStoragePath(it vcsp.Item) string {
 	return it.Name
 }
 
+// orphanPaths returns the library-relative paths where an orphaned item.json may be stored.
+func orphanPaths(it vcsp.Item) []string {
+	if it.SelfHref == "" {
+		if it.Type == vcsp.TypeISO {
+			// Legacy nested ISO items stored item.json under folder/basename.
+			return []string{path.Join(it.Name, vcsp.ItemFile)}
+		}
+		return nil
+	}
+	paths := []string{unquotePath(it.SelfHref)}
+	if it.SelfHref != paths[0] {
+		// Legacy items may be stored under the encoded path.
+		paths = append(paths, it.SelfHref)
+	}
+	return paths
+}
+
 const (
 	// ChangeAdd is a new library item.
 	ChangeAdd = "add"
@@ -560,6 +577,10 @@ func GenerateWithOptions(ctx context.Context, client StorageClient, libName, bas
 	if updating && len(oldItems) > 0 {
 		changed = true
 		logging.Info("Removing orphaned items from content library..", "removed_count", len(oldItems))
+		current := make(map[string]struct{}, len(items))
+		for _, it := range items {
+			current[itemStoragePath(it)+"/"+vcsp.ItemFile] = struct{}{}
+		}
 		for _, old := range oldItems {
 			rel := itemStoragePath(old)
 			result.Changes = append(result.Changes, ItemChange{
@@ -568,23 +589,17 @@ func GenerateWithOptions(ctx context.Context, client StorageClient, libName, bas
 				Name:   old.Name,
 				Reason: ReasonOrphan,
 			})
-			orphaned := old.SelfHref
-			if orphaned == "" && old.Type == vcsp.TypeISO {
-				// Legacy nested ISO items stored item.json under folder/basename.
-				orphaned = path.Join(old.Name, vcsp.ItemFile)
-			}
-			if orphaned == "" {
-				continue
-			}
-			// Use SelfHref as stored (may include encoded path segments from legacy items).
-			if basePath != "" {
-				orphaned = basePath + "/" + orphaned
-			}
 			if opts.DryRun {
 				continue
 			}
-			if ok, _ := client.FileExists(ctx, orphaned); ok {
-				_ = client.Delete(ctx, orphaned)
+			for _, orphaned := range orphanPaths(old) {
+				if _, ok := current[orphaned]; ok {
+					continue
+				}
+				orphaned = joinArtifactoryPath(basePath, orphaned)
+				if ok, _ := client.FileExists(ctx, orphaned); ok {
+					_ = client.Delete(ctx, orphaned)
+				}
 			}
 		}
 	}

@@ -151,6 +151,34 @@ func TestDeleteSuccessAndError(t *testing.T) {
 	}
 }
 
+func TestRequestPathEncoding(t *testing.T) {
+	var gotPath string
+	c, _ := testHTTPClient(t, func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	}, nil)
+	ctx := context.Background()
+
+	ops := map[string]func(string) error{
+		"download":       func(p string) error { _, err := c.Download(ctx, p); return err },
+		"delete":         func(p string) error { return c.Delete(ctx, p) },
+		"set properties": func(p string) error { return c.setProperties(ctx, p, map[string]string{"k": "v"}) },
+	}
+	for name, op := range ops {
+		for _, dir := range []string{"plain", "with space", "lib#1", "lib%1", "lib%20x", "lib?x"} {
+			t.Run(name+"/"+dir, func(t *testing.T) {
+				gotPath = ""
+				if err := op(dir + "/lib.json"); err != nil {
+					t.Fatal(err)
+				}
+				if want := "/repo/" + dir + "/lib.json"; !strings.HasSuffix(gotPath, want) {
+					t.Fatalf("path = %q, want suffix %q", gotPath, want)
+				}
+			})
+		}
+	}
+}
+
 func TestSetProperties(t *testing.T) {
 	var gotURL string
 	c, _ := testHTTPClient(t, func(w http.ResponseWriter, r *http.Request) {

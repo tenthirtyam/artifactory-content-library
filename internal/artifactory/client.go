@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -161,6 +162,15 @@ func (c *Client) repoPath(rel string) string {
 	return c.repo + "/" + rel
 }
 
+// escapedRepoPath returns the repository path for use in a request URL.
+func (c *Client) escapedRepoPath(rel string) string {
+	parts := strings.Split(c.repoPath(rel), "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return strings.Join(parts, "/")
+}
+
 func (c *Client) do(req *http.Request) (*http.Response, error) {
 	c.limiter.Acquire()
 	switch c.creds.Method {
@@ -251,7 +261,7 @@ func (c *Client) ListItems(ctx context.Context, relPath string) ([]ChildItem, er
 func (c *Client) Download(ctx context.Context, relPath string) ([]byte, error) {
 	var data []byte
 	err := c.retry.executeWithRetry(ctx, func() error {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/"+c.repoPath(relPath), nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/"+c.escapedRepoPath(relPath), nil)
 		if err != nil {
 			return err
 		}
@@ -307,7 +317,7 @@ func (c *Client) Upload(ctx context.Context, relPath string, content []byte, con
 			return nil
 		}
 
-		req, err2 := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+"/"+c.repoPath(relPath), bytes.NewReader(content))
+		req, err2 := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+"/"+c.escapedRepoPath(relPath), bytes.NewReader(content))
 		if err2 != nil {
 			if err != nil {
 				return err
@@ -338,7 +348,7 @@ func (c *Client) Upload(ctx context.Context, relPath string, content []byte, con
 // Delete deletes a file via HTTP DELETE.
 func (c *Client) Delete(ctx context.Context, relPath string) error {
 	err := c.retry.executeWithRetry(ctx, func() error {
-		req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.baseURL+"/"+c.repoPath(relPath), nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.baseURL+"/"+c.escapedRepoPath(relPath), nil)
 		if err != nil {
 			return err
 		}
@@ -366,9 +376,9 @@ func (c *Client) setProperties(ctx context.Context, relPath string, props map[st
 	for k, v := range props {
 		parts = append(parts, k+"="+v)
 	}
-	url := c.baseURL + "/api/metadata/" + c.repoPath(relPath) + "?properties=" + strings.Join(parts, "|")
+	reqURL := c.baseURL + "/api/metadata/" + c.escapedRepoPath(relPath) + "?properties=" + strings.Join(parts, "|")
 	return c.retry.executeWithRetry(ctx, func() error {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPut, reqURL, nil)
 		if err != nil {
 			return err
 		}
