@@ -38,7 +38,7 @@ archives:
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - LICENSE
-      - NOTICE.md
+      - NOTICE
       - README.md
       - schema/config.schema.json
 

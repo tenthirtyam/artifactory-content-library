@@ -1,6 +1,6 @@
 ---
-# Copyright (c) Ryan Johnson
 # SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 Ryan Johnson
 
 # ----------------------------------------------------------------------------------- #
 # Project Information
@@ -24,7 +24,7 @@ repo_name: GitHub
 # Copyright
 # ----------------------------------------------------------------------------------- #
 
-copyright: Copyright (c) Ryan Johnson.<br/>Licensed under the MIT License.
+copyright: Copyright (c) 2026 Ryan Johnson.<br/>Licensed under the MIT License.
 
 # ----------------------------------------------------------------------------------- #
 # Configuration

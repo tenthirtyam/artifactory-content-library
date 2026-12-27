@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Copyright (c) Ryan Johnson
 # SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 Ryan Johnson
 
 # Shared mike binary resolution for versioned docs deploy/preview.
 

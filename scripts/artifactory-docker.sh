@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # SPDX-License-Identifier: MIT
-# SPDX-FileCopyrightText: Copyright 2026 Ryan Johnson
+# SPDX-FileCopyrightText: 2026 Ryan Johnson
 
 # Shared helpers and defaults for the local Artifactory Docker test stack.
 

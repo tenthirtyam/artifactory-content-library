@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Copyright (c) Ryan Johnson
 # SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 Ryan Johnson
 
 # Shared paths and defaults for docs scripts.
 

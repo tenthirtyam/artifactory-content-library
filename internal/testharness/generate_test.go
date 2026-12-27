@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// SPDX-FileCopyrightText: Copyright 2026 Ryan Johnson
+// SPDX-FileCopyrightText: 2026 Ryan Johnson
 
 package testharness_test
 

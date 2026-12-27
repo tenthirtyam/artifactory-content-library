@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Copyright (c) Ryan Johnson
 # SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 Ryan Johnson
 
 # Sync curated docs files from a git tag for historical version deploys.
 

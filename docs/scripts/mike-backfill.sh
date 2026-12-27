@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Copyright (c) Ryan Johnson
 # SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 Ryan Johnson
 
 # Backfill multiple documentation versions to GitHub Pages with mike.
 
