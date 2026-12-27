@@ -28,18 +28,21 @@ JFrog. Refer to the [Disclaimer][disclaimer] for full details.
 
 ## License
 
-Copyright © 2026 Ryan Johnson
+Copyright © [Ryan Johnson][author].
 
-Licensed under the [MIT License][license]
+Licensed under the [MIT License][license].
+
+See [NOTICE][notice] for additional attribution.
 
 ## Sponsor
 
 [![Sponsor](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)][sponsor]&nbsp;&nbsp;
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=white)][buy-me-a-coffee]
 
-[documentation]: https://tenthirtyam.org/artifactory-content-library/
-[disclaimer]: https://tenthirtyam.org/artifactory-content-library/community/disclaimer/
-[license]: LICENSE
-[notice]: NOTICE.md
-[sponsor]: https://github.com/sponsors/tenthirtyam
+[author]: https://github.com/tenthirtyam
 [buy-me-a-coffee]: https://buymeacoffee.com/tenthirtyam
+[disclaimer]: https://tenthirtyam.org/artifactory-content-library/community/disclaimer/
+[documentation]: https://tenthirtyam.org/artifactory-content-library/
+[license]: LICENSE
+[notice]: NOTICE
+[sponsor]: https://github.com/sponsors/tenthirtyam
