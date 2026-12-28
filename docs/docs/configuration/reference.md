@@ -53,6 +53,7 @@ artifactory-content-library generate [options]
 | `--max-retries`     | `int`    | Maximum Retries                          | `3`     | `ARTIFACTORY_MAX_RETRIES`     |
 | `--dry-run`         | `bool`   | Report metadata changes without writing  | `false` | -                             |
 | `--show-changes`    | `bool`   | Print added, removed, and changed items  | `false` | -                             |
+| `--exclude`         | `string` | Extra filename glob to skip; repeatable. Defaults still apply | - | -                  |
 
 ## `subscribe` Command Options
 

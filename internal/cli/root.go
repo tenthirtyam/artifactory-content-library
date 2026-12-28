@@ -130,6 +130,7 @@ func addGenerateFlags(cmd *cobra.Command) {
 	cmd.Flags().String("max-retries", "", "Artifactory request retries (default 3)")
 	cmd.Flags().Bool("dry-run", false, "Scan and report metadata changes without uploading or deleting")
 	cmd.Flags().Bool("show-changes", false, "Print added, removed, and changed items")
+	cmd.Flags().StringSlice("exclude", nil, "Extra filename globs to skip, in addition to the defaults (repeatable)")
 
 	_ = viper.BindPFlag("config", cmd.Flags().Lookup("config"))
 	_ = viper.BindPFlag("name", cmd.Flags().Lookup("name"))
@@ -137,6 +138,7 @@ func addGenerateFlags(cmd *cobra.Command) {
 	_ = viper.BindPFlag("skip_cert", cmd.Flags().Lookup("skip-cert"))
 	_ = viper.BindPFlag("dry_run", cmd.Flags().Lookup("dry-run"))
 	_ = viper.BindPFlag("show_changes", cmd.Flags().Lookup("show-changes"))
+	_ = viper.BindPFlag("exclude", cmd.Flags().Lookup("exclude"))
 }
 
 func newGenerateCmd() *cobra.Command {
@@ -238,7 +240,7 @@ func runGenerate(ctx context.Context) error {
 		return fmt.Errorf("--name is required")
 	}
 
-	return generateOne(ctx, name, path, skipCert, nil, generateOpts())
+	return generateOne(ctx, name, path, skipCert, nil, generateOpts(resolveExclude(nil, config.Library{})))
 }
 
 func runFromConfig(ctx context.Context, cfgPath string) error {
@@ -279,7 +281,7 @@ func runFromConfig(ctx context.Context, cfgPath string) error {
 	for _, lib := range libs {
 		skipCert := config.BoolVal(lib.SkipCert, config.BoolVal(cfg.Defaults.SkipCert, true))
 
-		if err := generateOne(ctx, lib.Name, lib.Path, skipCert, lib.Artifactory, generateOpts()); err != nil {
+		if err := generateOne(ctx, lib.Name, lib.Path, skipCert, lib.Artifactory, generateOpts(resolveExclude(cfg, lib))); err != nil {
 			logging.Error("Failed to generate content library", "library_name", lib.Name, "error", err)
 			if firstErr == nil {
 				firstErr = err
@@ -291,11 +293,27 @@ func runFromConfig(ctx context.Context, cfgPath string) error {
 	return firstErr
 }
 
-func generateOpts() artifactory.GenerateOptions {
+func generateOpts(exclude []string) artifactory.GenerateOptions {
 	return artifactory.GenerateOptions{
 		DryRun:      viper.GetBool("dry_run"),
 		ShowChanges: viper.GetBool("show_changes"),
+		Exclude:     exclude,
 	}
+}
+
+// resolveExclude returns extra exclude globs. CLI --exclude overrides YAML.
+// Built-in default skips always apply in generate.
+func resolveExclude(cfg *config.File, lib config.Library) []string {
+	if viper.IsSet("exclude") && len(viper.GetStringSlice("exclude")) > 0 {
+		return viper.GetStringSlice("exclude")
+	}
+	if lib.Exclude != nil {
+		return lib.Exclude
+	}
+	if cfg != nil {
+		return cfg.Defaults.Exclude
+	}
+	return nil
 }
 
 func generateOne(ctx context.Context, name, path string, skipCert bool, artCfg *config.Artifactory, opts artifactory.GenerateOptions) error {

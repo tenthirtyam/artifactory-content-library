@@ -126,6 +126,42 @@ func TestPlaintextSecretWarnings(t *testing.T) {
 	}
 }
 
+func TestLoadExclude(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cfg.yaml")
+	content := "defaults:\n  exclude:\n    - '*.txt'\nlibraries:\n  - name: x\n    type: artifactory\n    exclude:\n      - '*.bak'\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.ValidateForGenerate(); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Defaults.Exclude) != 1 || cfg.Defaults.Exclude[0] != "*.txt" {
+		t.Fatalf("defaults.exclude=%v", cfg.Defaults.Exclude)
+	}
+	if len(cfg.Libraries[0].Exclude) != 1 || cfg.Libraries[0].Exclude[0] != "*.bak" {
+		t.Fatalf("library exclude=%v", cfg.Libraries[0].Exclude)
+	}
+}
+
+func TestValidateRejectsInvalidExcludeGlob(t *testing.T) {
+	cfg := &config.File{
+		Libraries: []config.Library{{
+			Name:    "x",
+			Type:    "artifactory",
+			Exclude: []string{"["},
+		}},
+	}
+	err := cfg.ValidateForGenerate()
+	if err == nil || !strings.Contains(err.Error(), "invalid glob") {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestWriteSubscribeExample(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sub.yaml")

@@ -380,7 +380,7 @@ func TestDirToItemOVF(t *testing.T) {
 	m.meta["ovf-item/disk.vmdk"] = &artifactory.FileMeta{Size: 200, SHA1: "s2"}
 	m.files["ovf-item/template.ovf"] = []byte(`<Envelope><VirtualSystemCollection/></Envelope>`)
 
-	items, err := artifactory.DirToItem(context.Background(), m, "ovf-item", "ovf-item", true, "urn:uuid:lib", nil)
+	items, err := artifactory.DirToItem(context.Background(), m, "ovf-item", "ovf-item", true, "urn:uuid:lib", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestDirToItemSkipCert(t *testing.T) {
 	m.meta["ovf/a.cert"] = &artifactory.FileMeta{Size: 1, SHA1: "2"}
 	m.files["ovf/a.ovf"] = []byte("<Envelope></Envelope>")
 
-	items, err := artifactory.DirToItem(context.Background(), m, "ovf", "ovf", true, "urn:uuid:x", nil)
+	items, err := artifactory.DirToItem(context.Background(), m, "ovf", "ovf", true, "urn:uuid:x", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +422,7 @@ func TestDirToItemISOOnly(t *testing.T) {
 	m.dirs["iso-folder"] = []artifactory.ChildItem{{URI: "/ubuntu.iso", Folder: false}}
 	m.meta["iso-folder/ubuntu.iso"] = &artifactory.FileMeta{Size: 5, SHA1: "", MD5: "md5etag"}
 
-	items, err := artifactory.DirToItem(context.Background(), m, "iso-folder", "iso-folder", true, "urn:uuid:lib", nil)
+	items, err := artifactory.DirToItem(context.Background(), m, "iso-folder", "iso-folder", true, "urn:uuid:lib", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,9 +441,7 @@ func TestDirToItemISOOnly(t *testing.T) {
 	}
 }
 
-func TestDirToItemMultipleISOsOneItem(t *testing.T) {
-	// Several .iso files in one folder become a single library item with multiple files,
-	// not one library item per ISO.
+func TestDirToItemMultipleISOsSplit(t *testing.T) {
 	m := newMock()
 	m.dirs["iso-bundle"] = []artifactory.ChildItem{
 		{URI: "/a.iso", Folder: false},
@@ -455,27 +453,29 @@ func TestDirToItemMultipleISOsOneItem(t *testing.T) {
 		m.files["iso-bundle/"+name] = []byte(name)
 	}
 
-	items, err := artifactory.DirToItem(context.Background(), m, "iso-bundle", "iso-bundle", true, "urn:uuid:lib", nil)
+	items, err := artifactory.DirToItem(context.Background(), m, "iso-bundle", "iso-bundle", true, "urn:uuid:lib", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 1 {
-		t.Fatalf("expected 1 library item for the folder, got %d: %v", len(items), items)
+	if len(items) != 3 {
+		t.Fatalf("expected 3 library items, got %d: %v", len(items), items)
 	}
-	it := items["iso-bundle"]
-	if it.Type != vcsp.TypeISO {
-		t.Fatalf("type %s", it.Type)
-	}
-	if len(it.Files) != 3 {
-		t.Fatalf("expected 3 files on the single item, got %+v", it.Files)
-	}
-	names := map[string]bool{}
-	for _, f := range it.Files {
-		names[f.Name] = true
-	}
-	for _, want := range []string{"a.iso", "b.iso", "c.iso"} {
-		if !names[want] {
-			t.Fatalf("missing file %q in %+v", want, it.Files)
+	for _, base := range []string{"a", "b", "c"} {
+		it, ok := items["iso-bundle/"+base]
+		if !ok {
+			t.Fatalf("missing item iso-bundle/%s; got %v", base, items)
+		}
+		if it.Type != vcsp.TypeISO || it.Name != base {
+			t.Fatalf("unexpected item: %+v", it)
+		}
+		if it.SelfHref != "iso-bundle/"+base+"/item.json" {
+			t.Fatalf("selfHref %q", it.SelfHref)
+		}
+		if len(it.Files) != 1 || it.Files[0].Name != base+".iso" {
+			t.Fatalf("expected one ISO file, got %+v", it.Files)
+		}
+		if len(it.Files[0].Hrefs) != 1 || it.Files[0].Hrefs[0] != "iso-bundle/"+base+".iso" {
+			t.Fatalf("href %v", it.Files[0].Hrefs)
 		}
 	}
 }
@@ -497,7 +497,7 @@ func TestDirToItemSkipsNestedFolders(t *testing.T) {
 	m.meta["iso/centos/centos.iso"] = &artifactory.FileMeta{Size: 5, SHA1: "centos"}
 	m.files["iso/centos/centos.iso"] = []byte("centos")
 
-	items, err := artifactory.DirToItem(context.Background(), m, "iso", "iso", true, "urn:uuid:lib", nil)
+	items, err := artifactory.DirToItem(context.Background(), m, "iso", "iso", true, "urn:uuid:lib", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,28 +513,50 @@ func TestDirToItemSkipsNestedFolders(t *testing.T) {
 func TestGenerateMultipleISOsInOneFolder(t *testing.T) {
 	m := newMock()
 	seedISOFolder(m, "media", []string{"installer.iso", "tools.iso", "drivers.iso"}, nil)
+	ctx := context.Background()
 
-	if err := artifactory.Generate(context.Background(), m, "ArtLib", "", true); err != nil {
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
 		t.Fatal(err)
 	}
 
 	coll := itemsCollection(t, m)
-	if len(coll.Items) != 1 {
-		t.Fatalf("expected 1 library item (folder-as-item), not one per ISO; got %d: %+v", len(coll.Items), coll.Items)
+	if len(coll.Items) != 3 {
+		t.Fatalf("expected 3 library items, got %d: %+v", len(coll.Items), coll.Items)
 	}
-	it := coll.Items[0]
-	if it.Name != "media" || it.Type != vcsp.TypeISO {
-		t.Fatalf("unexpected item: %+v", it)
+	ids := map[string]string{}
+	byName := map[string]vcsp.Item{}
+	for _, it := range coll.Items {
+		byName[it.Name] = it
+		ids[it.Name] = it.ID
 	}
-	if len(it.Files) != 3 {
-		t.Fatalf("expected 3 ISO files on the item, got %+v", it.Files)
+	for _, name := range []string{"installer", "tools", "drivers"} {
+		it, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing item %q; got %+v", name, coll.Items)
+		}
+		if it.Type != vcsp.TypeISO || len(it.Files) != 1 || it.Files[0].Name != name+".iso" {
+			t.Fatalf("unexpected item: %+v", it)
+		}
+		if it.SelfHref != "media/"+name+"/item.json" {
+			t.Fatalf("selfHref %q", it.SelfHref)
+		}
+		if len(it.Files[0].Hrefs) != 1 || it.Files[0].Hrefs[0] != "media/"+name+".iso" {
+			t.Fatalf("href %v", it.Files[0].Hrefs)
+		}
+		if _, ok := m.files["media/"+name+"/item.json"]; !ok {
+			t.Fatalf("expected media/%s/item.json", name)
+		}
 	}
-	if _, ok := m.files["media/item.json"]; !ok {
-		t.Fatal("expected media/item.json")
+	if _, ok := m.files["media/item.json"]; ok {
+		t.Fatal("split folder must not keep a folder-level item.json")
 	}
-	for _, name := range []string{"installer.iso", "tools.iso", "drivers.iso"} {
-		if _, ok := m.files["media/"+strings.TrimSuffix(name, ".iso")+"/item.json"]; ok {
-			t.Fatalf("unexpected per-ISO item.json for %s", name)
+
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range itemsCollection(t, m).Items {
+		if ids[it.Name] != it.ID {
+			t.Fatalf("item %s id changed: %s -> %s", it.Name, ids[it.Name], it.ID)
 		}
 	}
 }
@@ -820,7 +842,7 @@ func TestGenerateDuplicateDisplayName(t *testing.T) {
 func TestDirToItemEmptyListing(t *testing.T) {
 	m := newMock()
 	m.dirs["empty"] = nil
-	items, err := artifactory.DirToItem(context.Background(), m, "empty", "empty", true, "urn:uuid:lib", nil)
+	items, err := artifactory.DirToItem(context.Background(), m, "empty", "empty", true, "urn:uuid:lib", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -839,7 +861,7 @@ func TestDirToItemLastModified(t *testing.T) {
 	}
 	m.files["ovf/a.ovf"] = []byte("<Envelope></Envelope>")
 
-	items, err := artifactory.DirToItem(context.Background(), m, "ovf", "ovf", true, "urn:uuid:x", nil)
+	items, err := artifactory.DirToItem(context.Background(), m, "ovf", "ovf", true, "urn:uuid:x", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1389,5 +1411,205 @@ func TestGenerateDryRunNoContentFolders(t *testing.T) {
 	}
 	if got, want := buf.String(), "No content folders found. No JSON metadata to update.\n"; got != want {
 		t.Fatalf("report = %q; want %q", got, want)
+	}
+}
+
+func TestGenerateDefaultExcludesSkipSidecars(t *testing.T) {
+	groups := []struct {
+		name  string
+		files []string
+	}{
+		{name: "dotfiles", files: []string{".DS_Store"}},
+		{name: "part", files: []string{"ubuntu.iso.part"}},
+		{name: "checksums", files: []string{"ubuntu.iso.sha256", "ubuntu.iso.sha512", "ubuntu.iso.md5"}},
+		{name: "signatures", files: []string{"ubuntu.iso.asc", "ubuntu.iso.sig"}},
+		{name: "json", files: []string{"ubuntu.json"}},
+	}
+	for _, tt := range groups {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newMock()
+			files := append([]string{"ubuntu.iso"}, tt.files...)
+			seedISOFolder(m, "ubuntu", files, nil)
+			if err := artifactory.Generate(context.Background(), m, "ArtLib", "", true); err != nil {
+				t.Fatal(err)
+			}
+			coll := itemsCollection(t, m)
+			if len(coll.Items) != 1 {
+				t.Fatalf("expected 1 item, got %+v", coll.Items)
+			}
+			it := coll.Items[0]
+			if len(it.Files) != 1 || it.Files[0].Name != "ubuntu.iso" {
+				t.Fatalf("sidecars leaked into files[]: %+v", it.Files)
+			}
+		})
+	}
+}
+
+func TestGenerateExcludeExtendsDefaults(t *testing.T) {
+	m := newMock()
+	seedISOFolder(m, "ubuntu", []string{"ubuntu.iso", "ubuntu.iso.sha256", "notes.txt"}, nil)
+	ctx := context.Background()
+
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	it := itemsCollection(t, m).Items[0]
+	names := map[string]bool{}
+	for _, f := range it.Files {
+		names[f.Name] = true
+	}
+	if names["ubuntu.iso.sha256"] {
+		t.Fatal("default exclude must skip checksum files")
+	}
+	if !names["notes.txt"] {
+		t.Fatal("notes.txt should be kept without extra exclude")
+	}
+
+	m = newMock()
+	seedISOFolder(m, "ubuntu", []string{"ubuntu.iso", "ubuntu.iso.sha256", "notes.txt"}, nil)
+	_, err := artifactory.GenerateWithOptions(ctx, m, "ArtLib", "", artifactory.GenerateOptions{
+		SkipCert: true,
+		Exclude:  []string{"*.txt"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	it = itemsCollection(t, m).Items[0]
+	if len(it.Files) != 1 || it.Files[0].Name != "ubuntu.iso" {
+		t.Fatalf("expected only ubuntu.iso after exclude; got %+v", it.Files)
+	}
+}
+
+func TestGenerateInvalidExcludeGlob(t *testing.T) {
+	m := newMock()
+	seedISOItem(m, "item1", "disk.iso", "sha1")
+	_, err := artifactory.GenerateWithOptions(context.Background(), m, "ArtLib", "", artifactory.GenerateOptions{
+		SkipCert: true,
+		Exclude:  []string{"["},
+	})
+	if err == nil {
+		t.Fatal("expected invalid exclude glob error")
+	}
+}
+
+func TestGenerateSkippedOnlyFolderEmitsNoItem(t *testing.T) {
+	m := newMock()
+	m.dirs[""] = []artifactory.ChildItem{
+		{URI: "/checksums", Folder: true},
+		{URI: "/debian-iso", Folder: true},
+	}
+	m.dirs["checksums"] = []artifactory.ChildItem{
+		{URI: "/ubuntu.iso.sha256", Folder: false},
+		{URI: "/nested", Folder: true},
+	}
+	m.meta["checksums/ubuntu.iso.sha256"] = &artifactory.FileMeta{Size: 1, SHA1: "sum"}
+	m.files["checksums/ubuntu.iso.sha256"] = []byte("sum")
+	m.dirs["checksums/nested"] = []artifactory.ChildItem{{URI: "/nested.iso", Folder: false}}
+	m.meta["checksums/nested/nested.iso"] = &artifactory.FileMeta{Size: 1, SHA1: "n"}
+	m.files["checksums/nested/nested.iso"] = []byte("n")
+	m.dirs["debian-iso"] = []artifactory.ChildItem{{URI: "/debian.iso", Folder: false}}
+	m.meta["debian-iso/debian.iso"] = &artifactory.FileMeta{Size: 1, SHA1: "d"}
+	m.files["debian-iso/debian.iso"] = []byte("d")
+
+	if err := artifactory.Generate(context.Background(), m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	coll := itemsCollection(t, m)
+	byName := map[string]vcsp.Item{}
+	for _, it := range coll.Items {
+		byName[it.Name] = it
+	}
+	if _, ok := byName["checksums"]; ok {
+		t.Fatal("folder with only skipped files must not become an item")
+	}
+	if _, ok := byName["nested"]; !ok {
+		t.Fatalf("expected nested ISO under skipped-only folder; got %+v", coll.Items)
+	}
+	if _, ok := byName["debian-iso"]; !ok {
+		t.Fatalf("expected debian-iso; got %+v", coll.Items)
+	}
+}
+
+func TestGenerateOVFKeepsSidecarISO(t *testing.T) {
+	m := newMock()
+	m.dirs[""] = []artifactory.ChildItem{{URI: "/debian-ovf", Folder: true}}
+	m.dirs["debian-ovf"] = []artifactory.ChildItem{
+		{URI: "/debian.ovf", Folder: false},
+		{URI: "/debian-disk-0.vmdk", Folder: false},
+		{URI: "/debian.iso", Folder: false},
+		{URI: "/tools.iso", Folder: false},
+		{URI: "/debian.mf", Folder: false},
+	}
+	for _, name := range []string{"debian.ovf", "debian-disk-0.vmdk", "debian.iso", "tools.iso", "debian.mf"} {
+		m.meta["debian-ovf/"+name] = &artifactory.FileMeta{Size: 1, SHA1: name}
+		m.files["debian-ovf/"+name] = []byte(name)
+	}
+	m.files["debian-ovf/debian.ovf"] = []byte("<Envelope></Envelope>")
+
+	if err := artifactory.Generate(context.Background(), m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	coll := itemsCollection(t, m)
+	if len(coll.Items) != 1 {
+		t.Fatalf("OVF folder must stay one item; got %+v", coll.Items)
+	}
+	it := coll.Items[0]
+	if it.Type != vcsp.TypeOVF || it.SelfHref != "debian-ovf/item.json" {
+		t.Fatalf("unexpected OVF item: %+v", it)
+	}
+	if len(it.Files) != 5 {
+		t.Fatalf("expected OVF sidecar files kept; got %+v", it.Files)
+	}
+}
+
+func TestGenerateSplitISOOrphanAndDryRun(t *testing.T) {
+	m := newMock()
+	seedISOFolder(m, "media", []string{"keep.iso", "drop.iso", "extra.iso"}, nil)
+	ctx := context.Background()
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.files["media/drop/item.json"]; !ok {
+		t.Fatal("expected media/drop/item.json")
+	}
+
+	m.dirs["media"] = []artifactory.ChildItem{
+		{URI: "/keep.iso", Folder: false},
+		{URI: "/extra.iso", Folder: false},
+	}
+	delete(m.files, "media/drop.iso")
+	delete(m.meta, "media/drop.iso")
+	m.resetWrites()
+
+	var buf bytes.Buffer
+	result, err := artifactory.GenerateWithOptions(ctx, m, "ArtLib", "", artifactory.GenerateOptions{
+		SkipCert: true,
+		DryRun:   true,
+		Output:   &buf,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findChange(result.Changes, artifactory.ChangeRemove, "media/drop"); !ok {
+		t.Fatalf("expected dry-run remove media/drop; got %+v", result.Changes)
+	}
+	if _, ok := m.files["media/drop/item.json"]; !ok {
+		t.Fatal("dry-run must not delete split item.json")
+	}
+
+	if err := artifactory.Generate(ctx, m, "ArtLib", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.files["media/drop/item.json"]; ok {
+		t.Fatal("expected media/drop/item.json to be deleted")
+	}
+	coll := itemsCollection(t, m)
+	if len(coll.Items) != 2 {
+		t.Fatalf("expected remaining split items; got %+v", coll.Items)
+	}
+	for _, it := range coll.Items {
+		if it.Name == "drop" {
+			t.Fatal("removed ISO item still present")
+		}
 	}
 }

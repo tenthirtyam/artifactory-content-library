@@ -4,6 +4,8 @@ libraries:
   - name: example
     type: artifactory
     path: path/to/content
+    # exclude:
+    #   - "*.txt"
     artifactory:
       url: https://packages.example.com/artifactory
       repo: example

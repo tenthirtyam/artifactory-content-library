@@ -48,6 +48,12 @@
         "skip_cert": {
           "type": "boolean"
         },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "artifactory": {
           "$ref": "#/$defs/artifactory"
         }
@@ -113,6 +119,12 @@
         },
         "skip_cert": {
           "type": "boolean"
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

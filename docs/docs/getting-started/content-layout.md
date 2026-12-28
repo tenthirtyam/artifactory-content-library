@@ -10,11 +10,14 @@ first; `generate` then walks that tree and writes vSphere content library metada
 
 ## Model
 
-**One content library item = one leaf folder that contains content files.**
+**One content library item is usually one leaf folder that contains content files.**
+A leaf folder with two or more ISOs and no OVF/OVA becomes one item per ISO.
 
 - Folders that contain **files** (`.iso`, `.ovf`, `.ova`, disks, …) become items.
 - Folders that contain **only subfolders** are containers and are walked recursively.
 - Nested subfolders inside a content folder are **not** walked (OVF packages stay intact).
+- Checksum, signature, metadata, partial-upload, and dotfiles next to content are skipped
+  by default and do not make a folder count as content.
 
 ```text
 {repo}/{path}/                 ← library root (base path)
@@ -96,11 +99,12 @@ Nested structures also work. After `generate`:
 
 | Rule                         | Behavior                                                                           |
 | ---------------------------- | ---------------------------------------------------------------------------------- |
-| Item boundary                | Each **leaf content folder** (has files) becomes at most one library item          |
-| Containers                   | Folders with only subfolders are recursed into                                     |
-| Storage path / SelfHref      | Library-relative folder path (for example `iso/ubuntu/ubuntu-26.04/amd64`)          |
-| Display name                 | Flat folder name; nested single-ISO uses the ISO basename (without `.iso`)         |
-| Files in a folder            | All non-folder files in that directory become the item’s `files[]` list            |
+| Item boundary                | Each **leaf content folder** becomes one item, except a multi-ISO folder with no OVF/OVA, which becomes one item per ISO |
+| Containers                   | Folders with only subfolders, or only skipped files, are recursed into             |
+| Storage path / SelfHref      | Library-relative folder path; split ISO items use `<folder>/<iso-basename>`         |
+| Display name                 | Flat folder name; nested single-ISO and split ISOs use the ISO basename (without `.iso`) |
+| Files in a folder            | Non-folder files become the item’s `files[]` list, except default and `--exclude` skips |
+| Skipped files                | Dotfiles, `*.part`, `*.sha256`, `*.sha512`, `*.md5`, `*.asc`, `*.sig`, and `*.json` other than generated `lib.json`, `items.json`, and `item.json` |
 | Nested folders under an item | **Skipped** (do not put required package files in subfolders)                      |
 | Files at the base path       | **Ignored** (for example a loose `ubuntu-26.04-amd64.iso` next to folders)          |
 | Empty folders                | No item is emitted                                                                 |
@@ -117,7 +121,31 @@ Type is detected from file extensions in the folder:
 | Else other files only  | `vcsp.other`                                                       |
 
 Certificate files (`.cert`) on OVF items are omitted when `--skip-cert` / `skip_cert` is
-`true` (the default).
+`true` (the default). `--exclude` / `exclude` adds extra filename globs on top of the
+default skips.
+
+## Split ISO Folders
+
+When a leaf folder holds two or more `.iso` files and no `.ovf` or `.ova`, `generate`
+emits one `vcsp.iso` item per ISO. The ISO files stay in place. Single-ISO folders keep
+folder-level `item.json` paths and IDs. An ISO next to an OVF remains a file of that OVF
+item.
+
+??? example "Example: Several ISOs in one folder"
+
+    ```text
+    {path}/
+    ├── lib.json
+    ├── items.json
+    └── iso/debian/13/amd64/
+        ├── debian-13.6.0-amd64-netinst.iso
+        ├── debian-13.6.0-amd64-netinst/
+        │   └── item.json              ← item (display name: debian-13.6.0-amd64-netinst)
+        ├── debian-13.7.0-amd64-netinst.iso
+        ├── debian-13.7.0-amd64-netinst.iso.sha256  ← skipped
+        └── debian-13.7.0-amd64-netinst/
+            └── item.json              ← item (display name: debian-13.7.0-amd64-netinst)
+    ```
 
 ## Recommended Layouts
 
@@ -306,3 +334,4 @@ Keep the OVF/OVA and its disks/sidecars together in one folder:
 !!! tip "Use One Object per Leaf Folder"
 
     For trees, use a leaf folder per object so each becomes its own content library item.
+    A folder with several ISOs and no OVF is split automatically, one item per ISO.

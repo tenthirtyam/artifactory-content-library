@@ -5,6 +5,7 @@ package config
 
 import (
 	"fmt"
+	"path"
 	"strings"
 )
 
@@ -17,6 +18,9 @@ func (f *File) ValidateForGenerate() error {
 		return err
 	}
 	if err := f.validateDefaults(); err != nil {
+		return err
+	}
+	if err := validateExcludeGlobs("defaults.exclude", f.Defaults.Exclude); err != nil {
 		return err
 	}
 	if len(f.Libraries) == 0 {
@@ -37,6 +41,9 @@ func (f *File) ValidateForGenerate() error {
 		}
 		if storageType != "artifactory" {
 			return fmt.Errorf("%s: type %q is invalid (want artifactory)", prefix, storageType)
+		}
+		if err := validateExcludeGlobs(prefix+".exclude", lib.Exclude); err != nil {
+			return err
 		}
 		if lib.Artifactory != nil {
 			if err := validateArtifactory(prefix+".artifactory", lib.Artifactory); err != nil {
@@ -81,6 +88,15 @@ func (f *File) validateLogging() error {
 	default:
 		return fmt.Errorf("logging.level %q is invalid", level)
 	}
+}
+
+func validateExcludeGlobs(prefix string, patterns []string) error {
+	for _, pattern := range patterns {
+		if _, err := path.Match(pattern, ""); err != nil {
+			return fmt.Errorf("%s: invalid glob %q: %w", prefix, pattern, err)
+		}
+	}
+	return nil
 }
 
 func validateArtifactory(prefix string, a *Artifactory) error {
