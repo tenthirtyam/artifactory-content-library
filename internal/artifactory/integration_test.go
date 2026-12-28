@@ -24,6 +24,7 @@ const (
 	integrationOVFFlatBasePath   = "test-integration-ovf-flat"
 	integrationCombinedBasePath  = "test-integration-combined"
 	integrationAuthSmokeBasePath = "test-integration-auth-smoke"
+	integrationISOSplitBasePath  = "test-integration-iso-split"
 )
 
 var integrationISONames = []string{
@@ -499,6 +500,80 @@ func TestIntegrationCombined(t *testing.T) {
 		}
 		if ok {
 			t.Fatalf("container must not get item.json: %s", container)
+		}
+	}
+}
+
+func TestIntegrationISOSplitFolder(t *testing.T) {
+	integrationEnabled(t)
+	ctx := context.Background()
+	client := newIntegrationClient(t)
+
+	folder := integrationISOSplitBasePath + "/iso/debian/13/amd64"
+	isos := []string{
+		"debian-13.6.0-amd64-netinst.iso",
+		"debian-13.7.0-amd64-netinst.iso",
+	}
+	for _, name := range isos {
+		if err := client.Upload(ctx, folder+"/"+name, []byte("integration-iso-split-"+name+"\n"), "application/octet-stream"); err != nil {
+			t.Fatalf("upload %s: %v", name, err)
+		}
+	}
+	// Artifactory rejects .sha256 uploads whose body is not a matching digest.
+	// A JSON sidecar still proves default non-content skips against a real repo.
+	sidecar := "debian-13.7.0-amd64-netinst.json"
+	if err := client.Upload(ctx, folder+"/"+sidecar, []byte("{}\n"), "application/json"); err != nil {
+		t.Fatalf("upload sidecar: %v", err)
+	}
+
+	if err := artifactory.Generate(ctx, client, "integration-iso-split", integrationISOSplitBasePath, true); err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+
+	coll := downloadJSON[vcsp.ItemsCollection](ctx, t, client, integrationISOSplitBasePath+"/"+vcsp.ItemsFile)
+	if len(coll.Items) != 2 {
+		t.Fatalf("expected 2 split ISO items, got %d: %+v", len(coll.Items), coll.Items)
+	}
+	ids := map[string]string{}
+	byName := map[string]vcsp.Item{}
+	for _, it := range coll.Items {
+		byName[it.Name] = it
+		ids[it.Name] = it.ID
+		if it.Type != vcsp.TypeISO || len(it.Files) != 1 {
+			t.Fatalf("unexpected item: %+v", it)
+		}
+		if it.Files[0].Name == sidecar {
+			t.Fatal("sidecar JSON must not be part of an item")
+		}
+		wantHref := "iso/debian/13/amd64/" + it.Files[0].Name
+		if len(it.Files[0].Hrefs) != 1 || it.Files[0].Hrefs[0] != wantHref {
+			t.Fatalf("href %v, want %s", it.Files[0].Hrefs, wantHref)
+		}
+		wantSelf := "iso/debian/13/amd64/" + it.Name + "/item.json"
+		if it.SelfHref != wantSelf {
+			t.Fatalf("selfHref %q, want %q", it.SelfHref, wantSelf)
+		}
+		ok, err := client.FileExists(ctx, integrationISOSplitBasePath+"/"+it.SelfHref)
+		if err != nil || !ok {
+			t.Fatalf("item.json missing for %s: ok=%v err=%v", it.Name, ok, err)
+		}
+		ok, err = client.FileExists(ctx, folder+"/"+it.Files[0].Name)
+		if err != nil || !ok {
+			t.Fatalf("ISO must stay in place at %s: ok=%v err=%v", it.Files[0].Name, ok, err)
+		}
+	}
+	for _, name := range []string{"debian-13.6.0-amd64-netinst", "debian-13.7.0-amd64-netinst"} {
+		if _, ok := byName[name]; !ok {
+			t.Fatalf("missing item %q; got %v", name, itemNames(byName))
+		}
+	}
+
+	if err := artifactory.Generate(ctx, client, "integration-iso-split", integrationISOSplitBasePath, true); err != nil {
+		t.Fatalf("second generate: %v", err)
+	}
+	for _, it := range downloadJSON[vcsp.ItemsCollection](ctx, t, client, integrationISOSplitBasePath+"/"+vcsp.ItemsFile).Items {
+		if ids[it.Name] != it.ID {
+			t.Fatalf("item %s id changed: %s -> %s", it.Name, ids[it.Name], it.ID)
 		}
 	}
 }

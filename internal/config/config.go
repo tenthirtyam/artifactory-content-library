@@ -27,6 +27,7 @@ type Library struct {
 	Type        string       `yaml:"type"`
 	Path        string       `yaml:"path"`
 	SkipCert    *bool        `yaml:"skip_cert"`
+	Exclude     []string     `yaml:"exclude"`
 	Artifactory *Artifactory `yaml:"artifactory"`
 }
 
@@ -51,8 +52,9 @@ type Auth struct {
 
 // defaults are shared library defaults.
 type defaults struct {
-	Type     string `yaml:"type"`
-	SkipCert *bool  `yaml:"skip_cert"`
+	Type     string   `yaml:"type"`
+	SkipCert *bool    `yaml:"skip_cert"`
+	Exclude  []string `yaml:"exclude"`
 }
 
 // logging configures log output.

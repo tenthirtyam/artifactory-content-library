@@ -27,7 +27,7 @@ type fileEntry struct {
 	fileName string
 }
 
-// contentFolder is a directory that contains content files and becomes one library item.
+// contentFolder is a directory that contains content files and becomes one or more library items.
 type contentFolder struct {
 	// relPath is relative to the library base path (SelfHref parent), e.g. "debian-iso" or
 	// "iso/ubuntu/ubuntu-26.04/amd64".
@@ -38,9 +38,9 @@ type contentFolder struct {
 
 // DirToItem builds item JSON structures for an Artifactory directory.
 // itemRelPath is the path relative to the library base (used for SelfHref and file hrefs).
-func DirToItem(ctx context.Context, client StorageClient, dirPath, itemRelPath string, skipCert bool, libID string, oldItem *vcsp.Item) (map[string]vcsp.Item, error) {
+// exclude adds filename globs on top of the default non-content skips.
+func DirToItem(ctx context.Context, client StorageClient, dirPath, itemRelPath string, skipCert bool, libID string, oldItem *vcsp.Item, exclude []string) (map[string]vcsp.Item, error) {
 	itemsJSON := map[string]vcsp.Item{}
-	var filesItems []vcsp.FileInfo
 	vcspType := vcsp.TypeOther
 	isVApp := "false"
 
@@ -64,7 +64,7 @@ func DirToItem(ctx context.Context, client StorageClient, dirPath, itemRelPath s
 		if dirPath != "" {
 			itemPath = strings.TrimRight(dirPath, "/") + "/" + fileName
 		}
-		if fileName == vcsp.LibFile || fileName == vcsp.ItemsFile || fileName == vcsp.ItemFile {
+		if skipGenerateFile(fileName, exclude) {
 			continue
 		}
 		switch vcsp.TypeFromExt(fileName) {
@@ -99,38 +99,40 @@ func DirToItem(ctx context.Context, client StorageClient, dirPath, itemRelPath s
 		}
 	}
 
+	if vcspType != vcsp.TypeOVF && len(isoFiles) >= 2 {
+		for _, fe := range isoFiles {
+			info, ok, err := fileInfoFor(ctx, client, fe, itemRelPath)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+			base := strings.TrimSuffix(fe.fileName, path.Ext(fe.fileName))
+			storagePath := joinArtifactoryPath(itemRelPath, base)
+			item := vcsp.MakeItem(storagePath, vcsp.TypeISO, base, []vcsp.FileInfo{info}, vcsp.MakeItemOptions{
+				Identifier: uuid.New().String(),
+				LibraryID:  libID,
+			})
+			itemsJSON[storagePath] = item
+		}
+		return itemsJSON, nil
+	}
+
 	allFiles := append(append(ovfFiles, isoFiles...), otherFiles...)
+	var filesItems []vcsp.FileInfo
 	for _, fe := range allFiles {
 		if vcspType == vcsp.TypeOVF && strings.HasSuffix(fe.fileName, vcsp.FileExtCert) && skipCert {
 			continue
 		}
-		meta, err := client.GetFileInfo(ctx, fe.itemPath)
+		info, ok, err := fileInfoFor(ctx, client, fe, itemRelPath)
 		if err != nil {
-			return nil, fmt.Errorf("get file info for %q: %w", fe.itemPath, err)
+			return nil, err
 		}
-		if meta == nil {
-			logging.Warn("Could not get file info", "item_path", fe.itemPath)
+		if !ok {
 			continue
 		}
-		etag := meta.SHA1
-		if etag == "" {
-			etag = meta.MD5
-		}
-		var generationNum int64
-		if meta.LastModified != "" {
-			if t, err := time.Parse(time.RFC3339, strings.Replace(meta.LastModified, "Z", "+00:00", 1)); err == nil {
-				generationNum = t.Unix()
-			} else if t, err := time.Parse("2006-01-02T15:04:05.999-0700", meta.LastModified); err == nil {
-				generationNum = t.Unix()
-			}
-		}
-		filesItems = append(filesItems, vcsp.FileInfo{
-			Name:          fe.fileName,
-			Size:          meta.Size,
-			ETag:          etag,
-			GenerationNum: generationNum,
-			Hrefs:         []string{itemRelPath + "/" + fe.fileName},
-		})
+		filesItems = append(filesItems, info)
 	}
 
 	if len(filesItems) > 0 {
@@ -150,6 +152,36 @@ func DirToItem(ctx context.Context, client StorageClient, dirPath, itemRelPath s
 		itemsJSON[itemRelPath] = item
 	}
 	return itemsJSON, nil
+}
+
+func fileInfoFor(ctx context.Context, client StorageClient, fe fileEntry, hrefDir string) (vcsp.FileInfo, bool, error) {
+	meta, err := client.GetFileInfo(ctx, fe.itemPath)
+	if err != nil {
+		return vcsp.FileInfo{}, false, fmt.Errorf("get file info for %q: %w", fe.itemPath, err)
+	}
+	if meta == nil {
+		logging.Warn("Could not get file info", "item_path", fe.itemPath)
+		return vcsp.FileInfo{}, false, nil
+	}
+	etag := meta.SHA1
+	if etag == "" {
+		etag = meta.MD5
+	}
+	var generationNum int64
+	if meta.LastModified != "" {
+		if t, err := time.Parse(time.RFC3339, strings.Replace(meta.LastModified, "Z", "+00:00", 1)); err == nil {
+			generationNum = t.Unix()
+		} else if t, err := time.Parse("2006-01-02T15:04:05.999-0700", meta.LastModified); err == nil {
+			generationNum = t.Unix()
+		}
+	}
+	return vcsp.FileInfo{
+		Name:          fe.fileName,
+		Size:          meta.Size,
+		ETag:          etag,
+		GenerationNum: generationNum,
+		Hrefs:         []string{hrefDir + "/" + fe.fileName},
+	}, true, nil
 }
 
 func itemDisplayName(itemRelPath string, vcspType vcsp.Type, isoFiles, ovfFiles []fileEntry) string {
@@ -178,15 +210,11 @@ func joinArtifactoryPath(parts ...string) string {
 	return strings.Join(b, "/")
 }
 
-func isMetadataFile(name string) bool {
-	return name == vcsp.LibFile || name == vcsp.ItemsFile || name == vcsp.ItemFile
-}
-
 // discoverContentFolders walks container folders and returns leaf folders that hold content files.
 // A folder with content files is an item (nested subfolders there are not walked).
 // A folder with only subfolders is a container and is recursed into.
 // Files directly under the library base path are ignored.
-func discoverContentFolders(ctx context.Context, client StorageClient, basePath string) ([]contentFolder, error) {
+func discoverContentFolders(ctx context.Context, client StorageClient, basePath string, exclude []string) ([]contentFolder, error) {
 	var out []contentFolder
 
 	var walk func(relPath string) error
@@ -208,7 +236,7 @@ func discoverContentFolders(ctx context.Context, client StorageClient, basePath 
 				folders = append(folders, child)
 				continue
 			}
-			if isMetadataFile(name) {
+			if skipGenerateFile(name, exclude) {
 				continue
 			}
 			hasFiles = true
@@ -319,6 +347,8 @@ type GenerateOptions struct {
 	ShowChanges bool
 	// Output receives the change report. Defaults to standard output.
 	Output io.Writer
+	// Exclude adds filename globs skipped in addition to the default non-content patterns.
+	Exclude []string
 }
 
 // ItemChange is one add, update, or remove relative to existing library metadata.
@@ -376,6 +406,9 @@ func GenerateWithOptions(ctx context.Context, client StorageClient, libName, bas
 	if strings.Contains(basePath, "..") || strings.Contains(basePath, "\x00") {
 		return nil, security.NewError("base path contains invalid characters")
 	}
+	if err := ValidateExcludeGlobs(opts.Exclude); err != nil {
+		return nil, err
+	}
 
 	if opts.DryRun {
 		opts.ShowChanges = true
@@ -429,7 +462,7 @@ func GenerateWithOptions(ctx context.Context, client StorageClient, libName, bas
 
 	result := &GenerateResult{Updating: updating}
 
-	folders, err := discoverContentFolders(ctx, client, basePath)
+	folders, err := discoverContentFolders(ctx, client, basePath, opts.Exclude)
 	if err != nil {
 		logging.Error("Failed to discover content folders in Artifactory path", "path", basePath, "error", err)
 		return nil, err
@@ -453,7 +486,7 @@ func GenerateWithOptions(ctx context.Context, client StorageClient, libName, bas
 		if old, ok := oldItems[folder.relPath]; ok {
 			oldPtr = &old
 		}
-		generated, err := DirToItem(ctx, client, folder.absPath, folder.relPath, opts.SkipCert, vcsp.NormalizeItemID(libID), oldPtr)
+		generated, err := DirToItem(ctx, client, folder.absPath, folder.relPath, opts.SkipCert, vcsp.NormalizeItemID(libID), oldPtr, opts.Exclude)
 		if err != nil {
 			// Stop here; skipping the folder would remove its item from the library as an orphan.
 			return nil, fmt.Errorf("process directory %q: %w", folder.relPath, err)

@@ -124,7 +124,7 @@ func TestGenerateHelpIncludesDryRunAndShowChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"--dry-run", "--show-changes"} {
+	for _, want := range []string{"--dry-run", "--show-changes", "--exclude"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("help missing %s:\n%s", want, out)
 		}

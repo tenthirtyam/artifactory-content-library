@@ -8,7 +8,8 @@ The `generate` command scans content under an Artifactory repository path and wr
 vSphere content library metadata (`lib.json`, `items.json`, and per-item `item.json`).
 
 It does **not** upload OVF/OVA/ISO binaries. Place content in Artifactory first using the
-[content layout](content-layout.md) rules (one item per leaf folder under `--path`).
+[content layout](content-layout.md) rules (one item per leaf folder under `--path`, or one
+item per ISO when a folder holds several ISOs and no OVF).
 
 ## CLI Example
 
@@ -64,6 +65,10 @@ artifactory-content-library generate --config config.yaml
 
 Use exactly one Artifactory authentication method (`api_key`, username/password, or
 `token`). Prefer `${ENV}` references for secrets.
+
+`exclude` adds filename globs skipped during generate. Built-in skips (dotfiles,
+checksums, signatures, `*.part`, and non-generated `*.json`) always apply. CLI
+`--exclude` overrides YAML `exclude`.
 
 ## Incremental Updates
 
